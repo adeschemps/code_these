@@ -449,7 +449,7 @@ def make_bboxes_IRBA(image_folder: str,
 
     return records, removed_boxes_list
 
-DATA_PATH = "/net/serpico-fs2/adeschem/data/metaphase_data/genci_data"
+DATA_PATH = "/home/antonin-deschemps/Documents/data"
 
 ### MAKING HEATMAP DATASETS ###
 
@@ -458,7 +458,7 @@ DATA_PATH = "/net/serpico-fs2/adeschem/data/metaphase_data/genci_data"
 print("making original heatmap dataset")
 
 image_folder = os.path.join(DATA_PATH, "images/sa_images")
-annotation_folder = os.path.join(DATA_PATH, "annotations/point_images")
+annotation_folder = os.path.join(DATA_PATH, "annotations/point_annotations")
 annotations = make_list(image_folder=image_folder,
                         annotation_folder=annotation_folder,
                         to_remove=to_remove)
@@ -589,7 +589,7 @@ complete_list = irba_data + march_data
 
 with_aberr = [record for record in complete_list if any(record["coordinates"][v] is not None for v in record["coordinates"])]
 
-dataset_path = os.path.join(DATA_PATH, "training_datasets/complete_bbox_dataset/full_dataset_bboxes.pickle")
+dataset_path = os.path.join(DATA_PATH, "training_datasets/complete_bbox_dataset")
 
 with open(os.path.join(dataset_path, "full_dataset.pickle"), "wb") as pf:
 
