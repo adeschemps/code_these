@@ -9,17 +9,17 @@ data_path = "data/performance_ensemble_noaug_reg_lambda_02_rho_01/test/repeats_d
 plot_save_path = "plots/article_plots/performance_ensemble_noaug_reg_lambda_02_rho_01"
 """
 
-data_path = "/home/adeschem/Documents/serpico_mount/code/detection_boosting/experiments/data/performance_ensemble_noaug_reg_lambda_02_rho_01/test/repeats_data.pickle"
-plot_save_path = "/home/adeschem/Documents/serpico_mount/code/detection_boosting/experiments/plots/article_plots/performance_ensemble_noaug_reg_lambda_02_rho_01"
+data_path = "//home/antonin-deschemps/Documents/code/review_papier/outputs/normal_thresholding/100_10000/normal/repeats_data_with_fpr.pickle"
+plot_save_path = "//home/antonin-deschemps/Documents/code/review_papier/outputs/normal_thresholding/100_10000/normal"
 
 plot_data = pickle.load(open(data_path, "rb"))
 keys_to_names = {"dic": "dicentrics", "frag": "fragments"}
 
 for class_index, class_key in enumerate(plot_data.keys()):
     
-    fig, ax = plt.subplots(nrows=1, ncols=2, figsize=(24, 8))
+    fig, ax = plt.subplots(nrows=1, ncols=4, figsize=(24, 8))
 
-    for stat_index, stat_key in enumerate(("precision", "recall")):
+    for stat_index, stat_key in enumerate(("precision", "recall", "fdr", "fp_img")):
 
         q_50_map = np.zeros_like(plot_data[class_key][:,:,0,stat_index])
         q_50_map = np.zeros((plot_data[class_key].shape[0]-1, plot_data[class_key].shape[1]))
@@ -37,6 +37,13 @@ for class_index, class_key in enumerate(plot_data.keys()):
         if stat_key == "recall":
             q_50_map[np.isnan(q_50_map)] = 0
 
+        if stat_key == "fdr":
+            q_50_map[np.isnan(q_50_map)] = 0
+
+        if stat_key == "fp_img":
+            q_50_map[np.isnan(q_50_map)] = 0
+            q_50_map = np.log10(q_50_map + 1e-3)
+
         median = ax[stat_index].imshow(q_50_map, cmap="bwr", interpolation="nearest")
 
     # title and axis names 
@@ -53,7 +60,7 @@ for class_index, class_key in enumerate(plot_data.keys()):
 
 # plotting ensemble performance variation wrt a single vote threshold 
 
-votes = 10
+votes = 5
 colors = ("red", "blue", "green")
 class_matches = {"dic": "dicentrics", "frag": "fragments"}
 metafer_performance = {"precision": 0.72, "recall": 0.30}
@@ -69,8 +76,8 @@ for class_index, class_key in enumerate(plot_data.keys()):
 
         data = plot_data[class_key][:, votes,:, stat_index]
         q_50_stat = np.quantile(data, 0.5, 1)
-        q_5_stat = np.quantile(data, 0.05, 1)
-        q_95_stat = np.quantile(data, 0.95, 1)
+        q_5_stat = np.quantile(data, 0.025, 1)
+        q_95_stat = np.quantile(data, 0.975, 1)
 
         ax[class_index].fill_between(np.linspace(0,1,11), q_5_stat, q_95_stat, color=colors[stat_index], alpha=0.2)
         ax[class_index].plot(np.linspace(0,1,11), q_50_stat, color=colors[stat_index], label=stat_key)
@@ -87,10 +94,15 @@ for class_index, class_key in enumerate(plot_data.keys()):
     ax[class_index].set_xlabel("confidence", fontsize=32)
     ax[class_index].set_ylabel("precision, recall", fontsize=32)
 
-plt.savefig(os.path.join(plot_save_path, "ensemble_perf_10_votes_test_amine.png"), bbox_inches="tight")
+plt.savefig(os.path.join(plot_save_path, f"ensemble_perf_{votes}_votes.png"), bbox_inches="tight")
 plt.close()
 
+for class_index, class_key in enumerate(plot_data.keys()):
 
+    for stat_index, stat_key in enumerate(("precision", "recall")):
 
-
-
+        data = plot_data[class_key][4, votes,:, stat_index]
+        q_50_stat = np.quantile(data, 0.5)
+        q_5_stat = np.quantile(data, 0.025)
+        q_95_stat = np.quantile(data, 0.975)
+        print(f"{stat_key} {class_key} q25 {q_5_stat} q975 {q_95_stat} mean {data.mean()}")

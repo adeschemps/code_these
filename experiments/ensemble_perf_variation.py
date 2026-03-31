@@ -1,12 +1,11 @@
-from utils.evaluation.simple_spatial_scoring import make_surface
+from utils.evaluation.simple_spatial_scoring import score_ensemble, score_ensemble_inter
 from tqdm import tqdm
 import os
+import matplotlib.pyplot as plt
 
 import torch 
 import numpy as np 
-from typing import List, Tuple, Dict
-
-from skimage.measure import label 
+from typing import List, Tuple
 
 from torchvision import transforms 
 import argparse  
@@ -24,7 +23,7 @@ parser = argparse.ArgumentParser()
 # datamodule arguments
 
 parser.add_argument("--batch_size", type=int, default=12, help="batch size for gradient descent")
-parser.add_argument("--pickle_root", type=str, default="/home/antonin-deschemps/Documents/data/training_datasets/complete_heatmap_dataset/full_dataset.pickle")
+parser.add_argument("--pickle_root", type=str, default="/home/antonin-deschemps/Documents/data/training_datasets/complete_heatmap_dataset/balanced_2000_2000.pickle")
 parser.add_argument("--num_workers", type=int, default=4, help="number of dataloader workers")
 parser.add_argument("--test_rate", type=float, default=0.1, help="percentage of images to keep for testing")
 parser.add_argument("--seed", type=int, default=1, help="seed for dataset splitting")
@@ -107,114 +106,34 @@ def compute_interpolated_stat(data: np.array, interp_confidences: np.array, c_in
 
             final_res = np.stack(final_res)
 
+        if s_key == "fp_img":
+
+            # FP/img is already averaged, just interpolate over confidence
+            temp_res = data[:, :, c_index, 3]
+
+            final_res = []
+
+            for res_row in range(temp_res.shape[0]):
+
+                local_fp = temp_res[res_row, :]
+                local_fp = np.concatenate([local_fp, local_fp[-1:]])
+                interp_fp = np.interp(
+                    np.linspace(0, 1, 11),
+                    interp_confidences[:, c_index],
+                    local_fp
+                )
+                final_res.append(interp_fp)
+
+            final_res = np.stack(final_res)
+    
     return final_res
-
-def get_votes(ensemble_hmap: torch.Tensor,
-              voting_thresholds: Tuple[int],
-              confidence_thresholds: Tuple[float],
-              classes: Dict):
-    
-    """
-    retrieve agregated detection for an ensemble of model
-    """
-    
-    ensemble_preds = {k: None for k in classes.keys()}
-
-    for class_index, class_key in enumerate(classes.keys()):
-
-        size = ensemble_hmap.size()
-        votes = np.zeros((size[-2], size[-1])).astype(int)
-
-        for e_member in range(ensemble_hmap.size()[0]):
-
-            detections = (ensemble_hmap[e_member, class_index,:,:] > confidence_thresholds[class_index])
-            votes += detections.cpu().squeeze().numpy().astype(int)
-        
-        ensemble_pred = (votes >= voting_thresholds[class_index])
-        ensemble_preds[class_key] = ensemble_pred.astype(int)
-
-    return ensemble_preds
-
-def get_ground_truth(true_hmap: List[torch.Tensor],
-                     classes: Dict,
-                     confidence_threshold: float=1e-6):
-
-    ground_truths = {k: None for k in classes.keys()}
-
-    for class_index, class_key in enumerate(classes.keys()):
-
-        ground_truth = (true_hmap[:, class_index,:,:] > confidence_threshold)
-        ground_truths[class_key] = ground_truth.cpu().squeeze().numpy().astype(int)
-
-    return ground_truths
-
-def score_ensemble(ensemble_hmaps: List[torch.Tensor],
-                   true_hmaps: List[torch.Tensor],
-                   voting_thresholds: Tuple[float],
-                   confidence_thresholds: Tuple[float],
-                   classes: Dict) -> Dict: 
-    
-    """
-    intersection-based scoring for a an ensemble of detection models. 
-    params:
-        -(List[torch.Tensor]) pred_hmaps: list of tensors, of size [n_members, n_class, height, width]
-        containing ensemble members
-        -(List[torch.Tensor]) true_hmaps: list of tensors of size [1, n_class, height, width] containing 
-        ground truth objects 
-        -(Tuple[float]) confidence_thresholds: tuple of size n_class containing the voting thresholds for deciding between 
-        background and prediction 
-        -(Dict) classes: tuple of string containing the classes to process
-    returns: 
-        -(Dict[Dict]) class_stats: number of true positives, false positives and false negatives in every image
-        -(Dict[Dict]) meta_counts: number of aberrations in every image. 
-    """
-
-    class_stats = {k: {"TP": 0, "FP": 0, "FN": 0} for k in classes.keys()}
-    meta_counts = {k: {"true": [], "predicted": []} for k in classes.keys()}
-
-    for class_key in classes.keys():
-
-        for index, (ensemble_hmap, true_hmap) in tqdm(enumerate(zip(ensemble_hmaps, true_hmaps)), total=len(true_hmaps)):
-
-            ensemble_detections = get_votes(ensemble_hmap=ensemble_hmap,
-                                            voting_thresholds=voting_thresholds,
-                                            confidence_thresholds=confidence_thresholds,
-                                            classes=classes)
-            ground_truth = get_ground_truth(true_hmap=true_hmap, classes=classes)
-            
-            intersection = ensemble_detections[class_key]*ground_truth[class_key]
-
-            # true positives: number of matches between ensemble detections and ground truths
-            # false positives: number of detections - number of true positives 
-            # false negatives: number of objects - number of true positives 
-
-            cc_intersection = label(intersection, background=0)
-            cc_detections = label(ensemble_detections[class_key])
-            cc_true_objects = label(ground_truth[class_key])
-
-            true_positives = max(len(np.unique(cc_intersection)) - 1, 0)
-            false_positives = max(len(np.unique(cc_detections)) - 1 - true_positives, 0)
-            false_negatives = max(len(np.unique(cc_true_objects)) - 1 - true_positives, 0)
-
-            # logging object-level statistics 
-
-            class_stats[class_key]["TP"] += true_positives
-            class_stats[class_key]["FP"] += false_positives
-            class_stats[class_key]["FN"] += false_negatives
-
-            # logging metaphase-level statistics 
-
-            meta_counts[class_key]["true"].append(len(np.unique(cc_true_objects)) - 1)
-            meta_counts[class_key]["predicted"].append(len(np.unique(cc_detections)) - 1)
-
-    return class_stats, meta_counts
 
 def make_surface(ensemble_heatmaps: List[torch.Tensor], true_heatmaps: List[torch.Tensor], classes):
 
     # first dimension: votes, second dimension: confidence, third dimension: class (dic, frag), fourth dimension: statistics (TP, FP, FN)
 
     n_members = ensemble_heatmaps[0].size()[0]
-    surface = np.zeros((n_members,n_members,3,3))
+    surface = np.zeros((n_members,n_members,3,4))
 
     class_maximums = {k: 0 for k in classes.keys()} 
 
@@ -288,9 +207,9 @@ datamodule.prepare_data()
 datamodule.setup()
 val_dataloader = datamodule.test_dataloader()
 
-n_members, n_repeats = 10, 100
+n_members, n_repeats = 10, 50
 repeats_data = {"dic": [], "frag": []}
-data_save_path = "/net/serpico-fs2/adeschem/code/detection_boosting/experiments/data/performance_ensemble_noaug_reg_lambda_02_rho_01/test"
+data_save_path = "//home/antonin-deschemps/Documents/code/review_papier/outputs/normal_thresholding/2000_2000/normal"
 
 for i in range(n_repeats):
 
@@ -318,7 +237,7 @@ for i in range(n_repeats):
         
         local_repeat = []
 
-        for s_key in ("precision", "recall", "fdr"):
+        for s_key in ("precision", "recall", "fdr", "fp_img"):
 
             local_surface = compute_interpolated_stat(data=surface,
                                                       interp_confidences=interp_c_threshs,
@@ -332,4 +251,4 @@ for c_index, c_key in enumerate(repeats_data.keys()):
     repeats_data[c_key] = np.array(repeats_data[c_key])
     repeats_data[c_key] = einops.rearrange(repeats_data[c_key], "repeats stats confidences votes -> confidences votes repeats stats")
 
-pickle.dump(repeats_data, open(os.path.join(data_save_path, "repeats_data.pickle"), "wb"))
+pickle.dump(repeats_data, open(os.path.join(data_save_path, "repeats_data_with_fpr.pickle"), "wb"))
